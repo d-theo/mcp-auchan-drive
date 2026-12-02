@@ -32,6 +32,15 @@ export interface Store {
   type: string;
 }
 
+/** Drive réellement actif pour la session (source : GET /journey). */
+export interface ActiveStoreContext {
+  storeId: string;
+  storeName: string;
+  type: string;
+  city?: string;
+  channel?: string;
+}
+
 export interface CookieProvider {
   getCookie(): Promise<string>;
   invalidate(): void;

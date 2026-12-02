@@ -120,4 +120,54 @@ describe('parseSearchResults', () => {
     const [, p2] = parseSearchResults(SAMPLE_HTML);
     expect(p2.available).toBe(false);
   });
+
+  // Le site insère des encarts « Sponsorisé » qui répètent une carte déjà présente
+  // (jusqu'à 3 fois) et y glissent des produits sans rapport avec la recherche.
+  const card = (id: string, name: string, extra = '') => `
+      <article>
+        ${extra}
+        <p class="product-thumbnail__description">${name}</p>
+        <div class="product-price">2,00 €</div>
+        <div class="quantity-selector"
+             data-product-id="${id}" data-offer-id="o-${id}"
+             data-seller-id="s-1" data-seller-type="GROCERY"></div>
+      </article>`;
+
+  it('ne retourne jamais deux fois le même produit (cartes sponsorisées répétées)', () => {
+    const html = `<html><body>
+      ${card('dup-1', 'Bananes bio Fairtrade')}
+      ${card('dup-1', 'Bananes bio Fairtrade', '<span class="sponsored-label">Sponsorisé</span>')}
+      ${card('dup-2', 'Bananes Antilles françaises')}
+    </body></html>`;
+
+    const products = parseSearchResults(html, 'banane');
+    expect(products.map((p) => p.productId)).toEqual(['dup-1', 'dup-2']);
+  });
+
+  it('écarte une pub hors sujet quand la requête est fournie', () => {
+    const html = `<html><body>
+      ${card('pub-1', 'MAGNUM Bâtonnets glacés au chocolat blanc', '<span>Sponsoris&#xE9;</span>')}
+      ${card('bio-1', 'Bananes Prix Bas')}
+    </body></html>`;
+
+    const products = parseSearchResults(html, 'banane');
+    expect(products.map((p) => p.name)).toEqual(['Bananes Prix Bas']);
+  });
+
+  it('garde une pub pertinente (au moins un mot de la requête, accents ignorés)', () => {
+    const html = `<html><body>
+      ${card('pub-2', 'CANDIA Grandlait Lait frais demi-écrémé', '<span>Sponsoris&#xE9;</span>')}
+    </body></html>`;
+
+    const products = parseSearchResults(html, 'lait demi ecreme');
+    expect(products).toHaveLength(1);
+  });
+
+  it('garde les pubs quand aucune requête n\'est fournie (promos sans filtre)', () => {
+    const html = `<html><body>
+      ${card('pub-3', 'MAGNUM Bâtonnets glacés', '<span>Sponsoris&#xE9;</span>')}
+    </body></html>`;
+
+    expect(parseSearchResults(html)).toHaveLength(1);
+  });
 });

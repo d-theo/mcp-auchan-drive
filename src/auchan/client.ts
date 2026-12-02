@@ -8,7 +8,7 @@
  *   - cart-mapper.ts : JSON GET /cart → Cart
  */
 
-import type { CookieProvider, Cart, FavoriteProduct, OrderPeriod, OrderDetail } from '../types.js';
+import type { CookieProvider, Cart, FavoriteProduct, OrderPeriod, OrderDetail, ActiveStoreContext } from '../types.js';
 import { Throttler } from './throttle.js';
 import { parseSearchResults, type SearchProduct } from './parser.js';
 import { mapCart, extractCartId } from './cart-mapper.js';
@@ -163,7 +163,7 @@ export class AuchanClient {
       { headers: { Accept: 'text/html' } },
       false,
     );
-    return parseSearchResults(await response.text());
+    return parseSearchResults(await response.text(), query);
   }
 
   /**
@@ -181,7 +181,7 @@ export class AuchanClient {
     const qs = params.toString();
     const url = `${this.baseUrl}/boutique/promos${qs ? `?${qs}` : ''}`;
     const response = await this.request(url, { headers: { Accept: 'text/html' } }, false);
-    return parseSearchResults(await response.text());
+    return parseSearchResults(await response.text(), query);
   }
 
   /** Lecture du panier courant. */
@@ -232,6 +232,46 @@ export class AuchanClient {
       products.push(...parseFavoritesFragment(await response.text(), category.title));
     }
     return products;
+  }
+
+  /**
+   * Drive réellement actif pour la session (GET /journey).
+   *
+   * Source de vérité : /journey expose l'identifiant ET le nom lisible du point de
+   * service du contexte actif. Le fichier d'état local, lui, ne contient que ce que
+   * set_store a enregistré — d'où un « nom vide » quand seul l'identifiant a été fourni.
+   * Renvoie null si aucun contexte de retrait n'est actif (session expirée, etc.).
+   */
+  async getActiveContext(): Promise<ActiveStoreContext | null> {
+    interface JourneyPointOfService {
+      id?: string;
+      name?: string;
+      type?: string;
+      address?: { city?: string; zipcode?: string };
+    }
+    interface JourneyContext {
+      type: string;
+      context?: { channels?: string[]; pointOfService?: JourneyPointOfService };
+    }
+    interface JourneyResponse { activeContexts?: JourneyContext[] }
+
+    const response = await this.request(`${this.baseUrl}/journey`, {
+      headers: { Accept: 'application/json' },
+    });
+    const journey = (await response.json()) as JourneyResponse;
+
+    for (const active of journey.activeContexts ?? []) {
+      const pos = active.context?.pointOfService;
+      if (!pos?.id || !pos.name) continue;
+      return {
+        storeId: pos.id,
+        storeName: pos.name,
+        type: pos.type ?? active.type,
+        city: pos.address?.city,
+        channel: active.context?.channels?.[0],
+      };
+    }
+    return null;
   }
 
   /**

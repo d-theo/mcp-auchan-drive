@@ -918,3 +918,46 @@ describe('AuchanClient.getOrders (enrichissement)', () => {
     expect(orders[0].total).toBe(0);
   });
 });
+
+describe('AuchanClient.getActiveContext', () => {
+  const JOURNEY_WITH_POS = JSON.stringify({
+    activeContexts: [
+      {
+        type: 'GROCERY',
+        context: {
+          channels: ['PICK_UP'],
+          pointOfService: {
+            id: 'cd40c9a9-52ee-1970-db10-f392d0e52caf',
+            name: 'Auchan Drive Bordeaux Bouliac',
+            type: 'DRIVE',
+            address: { city: 'BOULIAC', zipcode: '33270' },
+          },
+        },
+      },
+    ],
+  });
+
+  it('lit identifiant et nom du drive actif dans GET /journey', async () => {
+    const fetchFn = mockFetchJson(JSON.parse(JOURNEY_WITH_POS));
+    const client = new AuchanClient(fakeCookies(), fastThrottler(), 'https://www.auchan.fr', fetchFn);
+
+    const ctx = await client.getActiveContext();
+
+    expect(ctx).toEqual({
+      storeId: 'cd40c9a9-52ee-1970-db10-f392d0e52caf',
+      storeName: 'Auchan Drive Bordeaux Bouliac',
+      type: 'DRIVE',
+      city: 'BOULIAC',
+      channel: 'PICK_UP',
+    });
+    const [url] = (fetchFn as ReturnType<typeof vi.fn>).mock.calls[0] as [string];
+    expect(url).toBe('https://www.auchan.fr/journey');
+  });
+
+  it('retourne null quand aucun contexte ne porte de point de service', async () => {
+    const fetchFn = mockFetchJson({ activeContexts: [{ type: 'GROCERY', context: { channels: ['PICK_UP'] } }] });
+    const client = new AuchanClient(fakeCookies(), fastThrottler(), 'https://www.auchan.fr', fetchFn);
+
+    await expect(client.getActiveContext()).resolves.toBeNull();
+  });
+});

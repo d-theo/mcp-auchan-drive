@@ -25,6 +25,31 @@ function attr(tag: string, name: string): string | undefined {
   return m?.[1];
 }
 
+/** Normalise pour comparaison : minuscules, sans accents, ponctuation conservée telle quelle. */
+function normalize(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+const STOPWORDS = new Set([
+  'les', 'des', 'une', 'aux', 'est', 'pour', 'avec', 'sans', 'sur', 'dans', 'plus',
+]);
+
+/**
+ * Vrai si le nom du produit partage au moins un mot significatif avec la requête.
+ * Sert uniquement à écarter les encarts publicitaires hors sujet : le site insère des
+ * cartes « Sponsorisé » dans les résultats (ex. des glaces MAGNUM pour « banane »).
+ * Volontairement permissif (un seul mot suffit) pour ne jamais perdre un résultat
+ * pertinent à cause d'une formulation différente.
+ */
+function matchesQuery(name: string, query: string): boolean {
+  const tokens = normalize(query)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !STOPWORDS.has(t));
+  if (tokens.length === 0) return true; // requête sans mot significatif → pas de filtre
+  const hay = normalize(name);
+  return tokens.some((t) => hay.includes(t));
+}
+
 /**
  * Parse le HTML brut de /recherche et retourne la liste des produits.
  * Stratégie :
@@ -32,8 +57,13 @@ function attr(tag: string, name: string): string | undefined {
  *   2. Extraire les data-attributes (productId, offerId, sellerId, sellerType)
  *   3. Analyser le contexte HTML autour de chaque sélecteur pour les autres champs
  */
-export function parseSearchResults(html: string): SearchProduct[] {
+export function parseSearchResults(html: string, query?: string): SearchProduct[] {
   const products: SearchProduct[] = [];
+
+  // Le site répète une même carte plusieurs fois (encarts « Sponsorisé » insérés dans
+  // la liste : jusqu'à 3 occurrences du même produitId). Un produit ne doit sortir
+  // qu'une fois : on garde la première occurrence, qui est aussi la mieux classée.
+  const seen = new Set<string>();
 
   // Borne le contexte de chaque produit par les balises <article> (une carte produit
   // par <article>) plutôt qu'une fenêtre fixe : les cartes volumineuses (images en
@@ -78,6 +108,14 @@ export function parseSearchResults(html: string): SearchProduct[] {
     const name = descM
       ? decode(descM[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
       : '';
+
+    // Encart publicitaire : Auchan y place des produits sans rapport avec la recherche
+    // (« banane » → glaces MAGNUM). On écarte ces cartes quand elles ne partagent aucun
+    // mot avec la requête ; les pubs pertinentes restent dans les résultats.
+    if (/sponsoris/i.test(ctx) && query && name && !matchesQuery(name, query)) continue;
+
+    if (seen.has(productId)) continue;
+    seen.add(productId);
 
     // Marque — uniquement le <strong itemprop="brand"> de la carte, sinon le premier
     // <strong> de la description. Pas de fallback sur n'importe quel <strong> de la

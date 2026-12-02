@@ -245,6 +245,18 @@ async function main(): Promise<void> {
     async () => {
       try {
         const state = await storeManager.getActiveStore();
+
+        // Nom manquant (set_store appelé avec l'identifiant seul, ou état hérité d'une
+        // ancienne version) : on lit le drive réellement actif dans GET /journey et on
+        // répare l'état local. Évite de dépendre d'un nom saisi à la main.
+        if (!state?.storeName) {
+          const live = await client.getActiveContext().catch(() => null);
+          if (live) {
+            await storeManager.setActiveStore(live.storeId, live.storeName);
+            return ok({ active: true, storeId: live.storeId, storeName: live.storeName });
+          }
+        }
+
         if (!state) return ok({ active: false, message: 'Aucun drive sélectionné.' });
         return ok({ active: true, storeId: state.storeId, storeName: state.storeName ?? null });
       } catch (err) {
