@@ -278,7 +278,9 @@ async function main(): Promise<void> {
     {
       description:
         'Récupère l\'historique des commandes drive Auchan. ' +
-        'Retourne la liste des commandes avec statut, magasin, date, nombre de produits et total.',
+        'Retourne la liste des commandes avec statut, magasin, date, nombre de produits et total. ' +
+        'La page de liste ne sert que des placeholders : magasin/total/produits sont relus ' +
+        'sur les pages de détail des commandes incomplètes (plafonné à 6 par appel).',
       inputSchema: {
         period: z
           .enum(['10days', '30days', '3months', '6months', 'current_year', '2025', '2024'])
@@ -287,11 +289,18 @@ async function main(): Promise<void> {
             'Période de filtrage : "10days" (10 j), "30days" (30 j), "3months" (90 j, défaut), ' +
             '"6months" (6 mois), "current_year" (année en cours), "2025", "2024"',
           ),
+        enrich: z
+          .boolean()
+          .default(true)
+          .describe(
+            'Relit la page de détail des commandes incomplètes pour remplir magasin, total et ' +
+            'nombre de produits (1 requête par commande, ~1-2 s). false = liste brute, rapide.',
+          ),
       },
     },
-    async ({ period }) => {
+    async ({ period, enrich }) => {
       try {
-        const orders = await client.getOrders(period as OrderPeriod);
+        const orders = await client.getOrders(period as OrderPeriod, enrich);
         return ok(orders);
       } catch (err) {
         return fail(err);

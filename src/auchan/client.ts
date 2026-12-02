@@ -53,6 +53,9 @@ interface RawCartResponse {
 
 // ─── AuchanClient ─────────────────────────────────────────────────────────────
 
+/** Plafond de pages de détail relues pour enrichir get_orders (~500 ko chacune). */
+const MAX_ORDER_DETAIL_FETCHES = 6;
+
 export class AuchanClient {
   constructor(
     private readonly cookieProvider: CookieProvider,
@@ -263,14 +266,44 @@ export class AuchanClient {
     }
   }
 
-  /** Historique des commandes drive. */
-  async getOrders(period: OrderPeriod = '3months'): Promise<Order[]> {
+  /**
+   * Historique des commandes drive.
+   *
+   * La page de liste ne contient que des placeholders (magasin vide, « 0 Produit »,
+   * « 0.00 € ») : le site les remplit côté navigateur via
+   * /customer/async/orders/details/<ref>/<num>/false, route supprimée depuis (404).
+   * Seule la page de détail porte ces valeurs → on la relit pour les commandes
+   * incomplètes, en séquence (throttler) et plafonné : chaque page pèse ~500 ko.
+   */
+  async getOrders(period: OrderPeriod = '3months', enrich = true): Promise<Order[]> {
     const queryString = this.buildOrdersPeriodQuery(period);
     const response = await this.request(
       `${this.baseUrl}/client/mes-commandes?${queryString}`,
       { headers: { Accept: 'text/html' } },
     );
-    return parseOrdersPage(await response.text());
+    const orders = parseOrdersPage(await response.text());
+    if (!enrich) return orders;
+
+    let fetched = 0;
+    for (const order of orders) {
+      if (fetched >= MAX_ORDER_DETAIL_FETCHES) break;
+      if (order.storeName && order.total > 0) continue;
+      fetched += 1;
+      try {
+        const detail = await this.getOrderDetail(order.orderRef, order.orderNumber);
+        if (detail.storeName) order.storeName = detail.storeName;
+        if (detail.total > 0) {
+          order.total = detail.total;
+          order.totalFormatted = detail.totalFormatted;
+        }
+        if (detail.products.length > 0) order.productCount = detail.products.length;
+        if (detail.status) order.status = detail.status;
+      } catch {
+        // Détail indisponible : on garde la ligne brute de la liste, jamais une exception
+        // qui priverait l'appelant de tout l'historique.
+      }
+    }
+    return orders;
   }
 
   /** Détail complet d'une commande (produits, créneau de retrait, statut). */

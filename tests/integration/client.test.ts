@@ -864,3 +864,57 @@ describe('AuchanClient.getOrderDetail', () => {
     await expect(client.getOrderDetail('REF', '000')).rejects.toThrow('HTTP 403');
   });
 });
+
+// ── getOrders : enrichissement depuis les pages de détail ─────────────────────
+
+describe('AuchanClient.getOrders (enrichissement)', () => {
+  // La liste ne porte que des placeholders : la page de détail est la seule source
+  // du magasin, du total et du nombre de produits.
+  function pages(): Record<string, string> {
+    return {
+      'mes-commandes?days=90': ORDERS_HTML,
+      'AROM-761999631/370069704': ORDER_DETAIL_HTML,
+      'AROM-123456789/370000001': ORDER_DETAIL_HTML,
+    };
+  }
+
+  it('remplit magasin, total et nombre de produits depuis le détail', async () => {
+    const client = new AuchanClient(fakeCookies(), fastThrottler(), 'https://www.auchan.fr', mockFetchByUrl(pages()));
+    const orders = await client.getOrders();
+
+    expect(orders[0].storeName).toBe('Auchan Drive Caluire');
+    expect(orders[0].total).toBe(3862);
+    expect(orders[0].totalFormatted).toBe('38.62 €');
+    expect(orders[0].productCount).toBe(1);
+  });
+
+  it('ne relit aucune page de détail quand enrich=false', async () => {
+    const fetchFn = mockFetchByUrl(pages());
+    const client = new AuchanClient(fakeCookies(), fastThrottler(), 'https://www.auchan.fr', fetchFn);
+    const orders = await client.getOrders('3months', false);
+
+    expect(orders).toHaveLength(2);
+    expect(orders[0].storeName).toBe('');
+    expect((fetchFn as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+  });
+
+  it('garde la ligne brute quand la page de détail échoue', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true, status: 200, statusText: 'OK',
+        json: () => Promise.reject(new Error('not json')),
+        text: () => Promise.resolve(ORDERS_HTML),
+      } as Response)
+      .mockResolvedValue({
+        ok: false, status: 500, statusText: 'Error',
+        json: () => Promise.resolve({}), text: () => Promise.resolve(''),
+      } as Response);
+
+    const client = new AuchanClient(fakeCookies(), fastThrottler(), 'https://www.auchan.fr', fetchFn);
+    const orders = await client.getOrders();
+
+    expect(orders).toHaveLength(2);
+    expect(orders[0].orderRef).toBe('AROM-761999631');
+    expect(orders[0].total).toBe(0);
+  });
+});
